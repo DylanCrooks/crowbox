@@ -8,4 +8,4 @@ list(APPEND app_sources ${CMAKE_SOURCE_DIR}/shared/vision_protocol.c)
 
 idf_component_register(SRCS ${app_sources}
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/shared
-    REQUIRES nvs_flash esp_system driver esp_driver_uart esp_timer)
+    REQUIRES nvs_flash esp_system driver esp_driver_uart esp_timer wifi_ota)

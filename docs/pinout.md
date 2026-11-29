@@ -57,8 +57,8 @@ Expander pin assignments:
 | GPA7 | White illumination (plug into MOSFET for 5V LED strip) |
 | GPB0 | Gate actuator A — IN1 | 
 | GPB1 | Gate actuator A — IN2 |
-| GPB2 | Gate actuator B — IN1 |
-| GPB3 | Gate actuator B — IN2 | 
+| GPB2 | Gate actuator B — IN2 (L298N IN3). Swapped in software: actuator B is wired reversed, see `pinout.h` |
+| GPB3 | Gate actuator B — IN1 (L298N IN4). Swapped in software, as above | 
 | GPB4 | Solenoid logic line, via D4184 MOSFET module | 
 | GPB5 | SPARE
 | GPB6 | SPARE

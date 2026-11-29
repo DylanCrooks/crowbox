@@ -52,7 +52,9 @@
 // ---------------------------------------------------------------------------
 #define SELFTEST_EXERCISE_OUTPUTS  1    // flash LEDs + COB, beep, click solenoid, wiggle servos
 #define SELFTEST_EXERCISE_GATE     1    // short gate extend then retract (both actuators together)
-#define SELFTEST_SERVO_WIGGLE_DEG  20   // small move from 0 deg and back; hoppers are not dosed
+#define SELFTEST_SERVO_WIGGLE_US   100  // hopper servos: FILL -> 100 us toward DUMP -> FILL; no dose
+                                        // (the trapdoor runs its full calibrated OPEN/CLOSED cycle:
+                                        //  anything in the pit drops out)
 #define SELFTEST_PRODUCT_UID       "com.gmail.dccrooks78:crowbox"   // Notehub ProductUID. "" = keep whatever the Notecard has
                                         // (set once in the Blues Playground with hub.set)
 #define SELFTEST_SYNC_WAIT_S       90   // how long to watch the Notehub sync before giving up
@@ -126,6 +128,8 @@ static struct {
     double     volt, temp;
     int        bars, rssi;
     char       sku[24];
+    int        cal_servo;
+    bool       cal_lc_pit, cal_lc_rew;
 } R = { .pir = -1, .ir = -1, .volt = -1, .temp = -99, .bars = -1, .rssi = 0 };
 
 static i2c_master_dev_handle_t s_mcp_dev;
@@ -345,6 +349,33 @@ static void report_hx(const char *name, const hx_stats_t *st) {
     }
 }
 
+// Which values came from the calibration console (NVS) and which are still defaults.
+static void test_calibration(void) {
+    servo_init();                              // loads the saved positions; parks hoppers at FILL
+    int saved = 0, total = 0;
+    for (uint8_t id = 0; id < SERVO_COUNT; id++) {
+        for (servo_pos_t pos = 0; pos < SERVO_POS_COUNT; pos++) {
+            if (!servo_position_valid_for(id, pos)) continue;
+            total++;
+            if (servo_position_is_saved(id, pos)) saved++;
+        }
+    }
+    R.cal_servo = saved;
+    check("cal_servos", saved == total ? R_PASS : R_WARN,
+          "%d/%d servo positions calibrated%s", saved, total,
+          saved == total ? "" : " (the rest use defaults: run the console, type cal at boot)");
+
+    float scale;
+    weight_hw_init(WEIGHT_SENSOR_DEPOSIT);
+    weight_get_calibration(WEIGHT_SENSOR_DEPOSIT, NULL, &scale, &R.cal_lc_pit);
+    check("cal_lc_pit", R.cal_lc_pit ? R_PASS : R_WARN,
+          R.cal_lc_pit ? "scale %.1f counts/g" : "not calibrated (default scale %.0f counts/g)", scale);
+    weight_hw_init(WEIGHT_SENSOR_REWARD);
+    weight_get_calibration(WEIGHT_SENSOR_REWARD, NULL, &scale, &R.cal_lc_rew);
+    check("cal_lc_reward", R.cal_lc_rew ? R_PASS : R_WARN,
+          R.cal_lc_rew ? "scale %.1f counts/g" : "not calibrated (default scale %.0f counts/g)", scale);
+}
+
 static void test_hx711(void) {
     R.hx_dep = hx_measure(WEIGHT_SENSOR_DEPOSIT, PIN_HX711_1_SCK, PIN_HX711_1_DOUT);
     report_hx("hx711_deposit", &R.hx_dep);
@@ -408,28 +439,36 @@ static void test_outputs(void) {
     buzzer_init();
     buzzer_play_accept();
 
-    servo_init();                              // all servos go to 0 deg
+    servo_init();                              // hoppers park at FILL, trapdoor at CLOSED
     delay_ms(800);
     const char *servo_names[] = { "hopper 1 (GPIO13)", "hopper 2 (GPIO19)", "hopper 3 (GPIO18)",
                                   "hopper 4 (GPIO14, not installed)" };
     for (uint8_t ch = LEDC_CHAN_SERVO_HOPPER1; ch <= LEDC_CHAN_SERVO_HOPPER4; ch++) {
-        ESP_LOGI(TAG, "  servo %s: 0 -> %d -> 0 deg", servo_names[ch], SELFTEST_SERVO_WIGGLE_DEG);
-        servo_set_angle(ch, SELFTEST_SERVO_WIGGLE_DEG);
+        uint16_t fill = servo_position_us(ch, SERVO_POS_FILL);
+        uint16_t dump = servo_position_us(ch, SERVO_POS_DUMP);
+        uint16_t peek = dump >= fill ? fill + SELFTEST_SERVO_WIGGLE_US : fill - SELFTEST_SERVO_WIGGLE_US;
+        ESP_LOGI(TAG, "  servo %s: FILL %u -> %u -> FILL us", servo_names[ch], fill, peek);
+        servo_set_pulse_us(ch, peek);
         delay_ms(600);
-        servo_set_angle(ch, 0);
+        servo_set_pulse_us(ch, fill);
         delay_ms(600);                         // one servo at a time (stall current)
     }
 
     if (R.i2c_mcp) {
-        // Same order as the real trapdoor sequence: unlock, lift, lower, lock.
-        ESP_LOGI(TAG, "  solenoid UNLOCK (listen for the click), trapdoor servo 0 -> %d -> 0 deg, LOCK",
-                 SELFTEST_SERVO_WIGGLE_DEG);
+        // The full production trapdoor cycle, same positions and timing as
+        // run_trapdoor_sequence() in state_machine.c: unlock, servo lowers the
+        // door to OPEN, raises it back to CLOSED, relock. A partial wiggle
+        // doesn't work here: the servo holds whatever position it's given, so the
+        // door can only drop as far as the servo moves.
+        ESP_LOGI(TAG, "  trapdoor: solenoid UNLOCK, servo OPEN (%u us) 2 s, CLOSED (%u us) 2 s, LOCK",
+                 servo_position_us(SERVO_ID_TRAPDOOR, SERVO_POS_OPEN),
+                 servo_position_us(SERVO_ID_TRAPDOOR, SERVO_POS_CLOSED));
         latch_ok &= mcp_set_and_verify(1, MCP_BIT_SOLENOID, true);
-        delay_ms(150);
-        servo_trapdoor_set_angle(SELFTEST_SERVO_WIGGLE_DEG);
-        delay_ms(600);
-        servo_trapdoor_set_angle(0);
-        delay_ms(600);
+        delay_ms(200);                          // solenoid_unlock()'s 50 ms + the sequence's 150 ms
+        servo_trapdoor_open();
+        delay_ms(2000);
+        servo_trapdoor_close();
+        delay_ms(2000);
         latch_ok &= mcp_set_and_verify(1, MCP_BIT_SOLENOID, false);
     }
 
@@ -636,14 +675,16 @@ static void send_report(void) {
         "\"hx_dep_ok\":%s,\"hx_dep_mean\":%.0f,\"hx_dep_sd\":%.0f,\"hx_dep_timeouts\":%d,"
         "\"hx_rew_ok\":%s,\"hx_rew_mean\":%.0f,\"hx_rew_sd\":%.0f,\"hx_rew_timeouts\":%d,"
         "\"pir\":%d,\"ir\":%d,\"vision\":%s,\"nvs\":%s,\"stage\":%d,\"deposits\":%lu,"
-        "\"volt\":%.2f,\"temp\":%.1f,\"bars\":%d,\"rssi\":%d,\"heap\":%lu}}\n",
+        "\"volt\":%.2f,\"temp\":%.1f,\"bars\":%d,\"rssi\":%d,\"heap\":%lu,"
+        "\"cal_servo\":%d,\"cal_lc_pit\":%s,\"cal_lc_rew\":%s}}\n",
         (unsigned long)R.run, reset_reason_str(esp_reset_reason()), __DATE__, __TIME__,
         s_pass, s_warn, s_fail, s_failed, s_warned,
         tf(R.i2c_mcp), tf(R.i2c_nc), tf(R.mcp_regs), tf(R.mcp_latch),
         tf(R.hx_dep.ok), R.hx_dep.mean, R.hx_dep.sd, R.hx_dep.timeouts,
         tf(R.hx_rew.ok), R.hx_rew.mean, R.hx_rew.sd, R.hx_rew.timeouts,
         R.pir, R.ir, tf(R.vision), tf(R.nvs), R.stage, (unsigned long)R.deposits,
-        R.volt, R.temp, R.bars, R.rssi, (unsigned long)esp_get_free_heap_size());
+        R.volt, R.temp, R.bars, R.rssi, (unsigned long)esp_get_free_heap_size(),
+        R.cal_servo, tf(R.cal_lc_pit), tf(R.cal_lc_rew));
 
     if (!nc_request(req, resp, sizeof resp, 10000) || strstr(resp, "\"err\"")) {
         ESP_LOGE(TAG, "note.add failed: %.120s", resp);
@@ -680,6 +721,7 @@ void selftest_run(void) {
     test_i2c();
     test_mcp();
     test_hx711();
+    test_calibration();
     test_pir();
     test_vision();
     test_outputs();

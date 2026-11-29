@@ -1,0 +1,13 @@
+# Main ESP32 (ESP-WROOM-32, 4MB flash). Fixed by a USB flash: an over-the-air update replaces
+# only the app, never this table or the bootloader.
+#
+# Two app slots: an update is written to the slot that isn't running, and otadata says which
+# one boots. A new app that isn't confirmed rolls back to the other (components/wifi_ota).
+# NVS keeps its old offset and size, so training progress (stage, deposit count) survives
+# the switch from the old single-app layout.
+#
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+otadata,  data, ota,     0xF000,   0x2000
+ota_0,    app,  ota_0,   0x20000,  0x1E0000
+ota_1,    app,  ota_1,   0x200000, 0x1E0000

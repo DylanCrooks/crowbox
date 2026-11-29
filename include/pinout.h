@@ -139,9 +139,13 @@
 #define MCP_BIT_ACT_A_IN1       0       /* GPB0 — Actuator A IN1 */
 #define MCP_BIT_ACT_A_IN2       1       /* GPB1 — Actuator A IN2 */
 
-/** Gate linear actuator B — L298N IN3/IN4 (bits 2-3, same register for atomic write) */
-#define MCP_BIT_ACT_B_IN1       2       /* GPB2 — Actuator B IN1 */
-#define MCP_BIT_ACT_B_IN2       3       /* GPB3 — Actuator B IN2 */
+/** Gate linear actuator B — L298N IN3/IN4 (bits 2-3, same register for atomic write)
+ *  IN1/IN2 are swapped in software (2026-11-29): actuator B is wired reversed relative to A
+ *  (self-test: one extended while the other retracted), and its wiring is hard to reach.
+ *  With the swap, "IN1 high = extend" holds for both actuators. If both now move opposite
+ *  to the command, the reversed one was A: undo this swap and swap A's bits instead. */
+#define MCP_BIT_ACT_B_IN1       3       /* GPB3 — Actuator B IN1 (swapped, see above) */
+#define MCP_BIT_ACT_B_IN2       2       /* GPB2 — Actuator B IN2 (swapped, see above) */
 /** Solenoid (output) — via D4184 logic-level MOSFET module, 12V load */
 #define MCP_BIT_SOLENOID        4       /* GPB4 — Solenoid logic line */
 

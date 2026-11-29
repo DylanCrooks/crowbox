@@ -10,9 +10,31 @@ typedef enum {
 } weight_sensor_t;
 
 // weight_init
-// Configure the SCK pin as output and DOUT pin as input with pull-up
-// for the given sensor. Use PIN_HX711_1_SCK/DOUT or PIN_HX711_2_SCK/DOUT from pinout.h.
+// Configure the HX711 pins, load the saved calibration from NVS (default scale if none),
+// auto-tare at power-on (deep-sleep wakes reuse the power-on tare), and for the deposit
+// cell start the read task that posts weight events. Call after nvs_flash_init().
 void weight_init(weight_sensor_t sensor);
+
+// weight_hw_init
+// Pins + saved calibration only: no tare, no task. For the calibration console.
+void weight_hw_init(weight_sensor_t sensor);
+
+// weight_read_average
+// Averages `samples` raw readings (~0.1 s each). False if the HX711 stops answering.
+bool weight_read_average(weight_sensor_t sensor, int samples, float *mean_raw, float *sd_raw);
+
+// weight_tare
+// Sets the offset from the empty cell (RAM only; weight_calibrate saves it).
+bool weight_tare(weight_sensor_t sensor);
+
+// weight_calibrate
+// With a known weight on the tared cell: scale = (raw - offset) / grams. Saves offset and
+// scale to NVS. False if the reading barely moved or NVS failed.
+bool weight_calibrate(weight_sensor_t sensor, float grams, float *scale_out);
+
+// weight_get_calibration
+// Current offset, scale (raw counts per gram), and whether the scale came from NVS.
+void weight_get_calibration(weight_sensor_t sensor, int32_t *offset, float *scale, bool *saved);
 
 // weight_read_raw
 // Bit-bang the HX711 protocol:
@@ -24,10 +46,8 @@ void weight_init(weight_sensor_t sensor);
 int32_t weight_read_raw(weight_sensor_t sensor);
 
 // weight_read_grams
-// Convert raw ADC count to grams:
-//   return (weight_read_raw(sensor) - tare_offset) / calibration_factor
-// tare_offset and calibration_factor are placeholder constants — calibrate on hardware
-//   with a known weight (e.g. tare empty, place 100g, record raw, divide: factor = raw/100).
+// Convert raw ADC count to grams: (raw - offset) / scale, using the boot tare offset and the
+// scale saved by the calibration console (or the default scale if never calibrated).
 float weight_read_grams(weight_sensor_t sensor);
 
 // Returns true if the reward tray has no food on it (weight below noise floor).

@@ -68,9 +68,9 @@ static void run_trapdoor_sequence(void) {
             int64_t time_trapdoor_unlock = (esp_timer_get_time()/1000);
             ESP_LOGI(TAG,"time at trapdoor unlock: %lld", time_trapdoor_unlock);
             vTaskDelay(pdMS_TO_TICKS(150));
-            servo_trapdoor_set_angle(90);
+            servo_trapdoor_open();      // calibrated OPEN position (NVS)
             vTaskDelay(pdMS_TO_TICKS(2000));
-            servo_trapdoor_set_angle(0);
+            servo_trapdoor_close();     // calibrated CLOSED position (NVS)
             vTaskDelay(pdMS_TO_TICKS(2000));
             solenoid_lock();
             cv_capture_reference();

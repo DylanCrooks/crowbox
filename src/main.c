@@ -15,6 +15,8 @@
 #include "state_machine.h"
 #include "tests.h"
 #include "selftest.h"
+#include "wifi_ota.h"
+#include "cal_console.h"
 #include "esp_sleep.h"
 #include "esp_random.h"
 #include "nvs_flash.h"
@@ -25,6 +27,8 @@
 static const char *TAG = "crowbox";
 
 void app_main(void) {
+    wifi_ota_start();          // Wi-Fi update window, 5 min after power-up (not on deep-sleep wakes). Keep first.
+    cal_console_check();       // type "cal" within 5 s of boot for the calibration console (not on deep-sleep wakes)
     selftest_run();            // power-on self-test -> serial + Notehub (selftest.qo). Comment out for production.
 
     // ESP_LOGI(TAG, "CrowBox junction box bring-up");
