@@ -29,7 +29,7 @@
 #include "weight.h"
 
 #define CAL_UART            UART_NUM_0          // the USB serial port (console)
-#define CAL_WAIT_S          5                   // how long the boot prompt waits for "cal"
+#define CAL_WAIT_S          15                   // how long the boot prompt waits for "cal"
 #define CAL_SOL_MAX_ON_S    10                  // solenoid auto-off: these coils aren't rated for continuous duty
 #define CAL_LC_AVG          10                  // samples per printed reading (~1 s)
 
@@ -164,6 +164,7 @@ static void cmd_help(void) {
     printf(
         "Commands:\n"
         "  servo <id> <us>          move servo to a raw pulse width (500-2500 us)\n"
+        "  servo <id> <name>        move to a saved position: FILL, DUMP, CLOSED, OPEN\n"
         "  servo <id> off           stop its PWM (limp)\n"
         "  save servo <id> <name>   save its current pulse as a named position\n"
         "                             hoppers 0-3: FILL, DUMP   trapdoor 4 (or 'trap'): CLOSED, OPEN\n"
@@ -175,7 +176,8 @@ static void cmd_help(void) {
         "  show                     saved values and current state\n"
         "  exit                     leave the console, continue normal startup\n"
         "  reboot                   restart the board\n"
-        "Servo ids: 0 hopper 1, 1 hopper 2, 2 hopper 3, 3 hopper 4, 4 trapdoor\n",
+        "Servo ids: 0 hopper 1, 1 hopper 2, 2 hopper 3, 3 hopper 4, 4 trapdoor\n"
+        "Chain commands with ';', e.g.  sol on; servo trap OPEN\n",
         CAL_SOL_MAX_ON_S);
 }
 
@@ -207,15 +209,29 @@ static void cmd_show(void) {
 
 static void cmd_servo(char *a1, char *a2) {
     int id = parse_servo(a1);
-    if (id < 0 || !a2) { printf("usage: servo <0-4|trap> <us>  |  servo <id> off\n"); return; }
+    if (id < 0 || !a2) { printf("usage: servo <0-4|trap> <us|FILL|DUMP|CLOSED|OPEN|off>\n"); return; }
     if (!strcasecmp(a2, "off")) {
         servo_off(id);
         printf("%s: PWM off\n", s_servo_label[id]);
         return;
     }
+    // A position name moves to that position's current value (saved, or the default).
+    servo_pos_t pos;
+    if (servo_pos_from_name(a2, &pos)) {
+        if (!servo_position_valid_for(id, pos)) {
+            printf("%s doesn't have a %s position (hoppers: FILL/DUMP, trapdoor: CLOSED/OPEN)\n",
+                   s_servo_label[id], servo_pos_name(pos));
+            return;
+        }
+        uint16_t us = servo_position_us(id, pos);
+        servo_set_pulse_us(id, us);
+        printf("%s -> %s (%u us%s)\n", s_servo_label[id], servo_pos_name(pos), us,
+               servo_position_is_saved(id, pos) ? "" : ", default");
+        return;
+    }
     char *end;
     long us = strtol(a2, &end, 10);
-    if (*end || us < 500 || us > 2500) { printf("pulse must be 500-2500 us\n"); return; }
+    if (*end || us < 500 || us > 2500) { printf("pulse must be 500-2500 us, or a position name\n"); return; }
     servo_set_pulse_us(id, (uint16_t)us);       // move one at a time: MG996R stall current
     printf("%s -> %ld us\n", s_servo_label[id], us);
 }
@@ -254,6 +270,10 @@ static void cmd_lc(char *a1, char *a2, char *a3) {
         bool grams = !strcasecmp(a2, "read");
         printf("%s %s, averaged over %d samples. Press any key to stop.\n", lc_name(id),
                grams ? "grams" : "raw counts", CAL_LC_AVG);
+        // Enter arrives as \r\n: read_line returned on the \r, so the \n is still waiting
+        // and would stop the readout at once. Let it arrive, then drop it.
+        vTaskDelay(pdMS_TO_TICKS(50));
+        uart_flush_input(CAL_UART);
         while (!key_pressed()) {
             float mean, sd;
             if (!weight_read_average(s, CAL_LC_AVG, &mean, &sd)) {
@@ -297,6 +317,26 @@ static void cmd_lc(char *a1, char *a2, char *a3) {
     }
 }
 
+// Runs one command. Returns false for "exit".
+static bool run_command(char *text) {
+    char *save;
+    char *cmd = strtok_r(text, " \t", &save);
+    char *a1 = strtok_r(NULL, " \t", &save);
+    char *a2 = strtok_r(NULL, " \t", &save);
+    char *a3 = strtok_r(NULL, " \t", &save);
+    if (!cmd) return true;
+    if (!strcasecmp(cmd, "help") || !strcmp(cmd, "?")) cmd_help();
+    else if (!strcasecmp(cmd, "show"))   cmd_show();
+    else if (!strcasecmp(cmd, "servo"))  cmd_servo(a1, a2);
+    else if (!strcasecmp(cmd, "save"))   cmd_save(a1, a2, a3);
+    else if (!strcasecmp(cmd, "sol"))    cmd_sol(a1);
+    else if (!strcasecmp(cmd, "lc"))     cmd_lc(a1, a2, a3);
+    else if (!strcasecmp(cmd, "reboot")) { sol_set(false); printf("rebooting\n"); fflush(stdout); esp_restart(); }
+    else if (!strcasecmp(cmd, "exit"))   return false;
+    else printf("unknown command '%s' (type 'help')\n", cmd);
+    return true;
+}
+
 // Returns when the user types "exit".
 static void run_console(void) {
     const esp_timer_create_args_t ta = { .callback = sol_timeout_cb, .name = "cal_sol" };
@@ -305,25 +345,18 @@ static void run_console(void) {
     hardware_init();
 
     printf("\n=== CrowBox calibration console === (type 'help')\n");
-    char line[96];
-    while (true) {
+    char line[160];
+    bool running = true;
+    while (running) {
         printf("> ");
         fflush(stdout);
         if (read_line(line, sizeof line, -1) < 0) continue;
-        char *cmd = strtok(line, " \t");
-        char *a1 = strtok(NULL, " \t");
-        char *a2 = strtok(NULL, " \t");
-        char *a3 = strtok(NULL, " \t");
-        if (!cmd) continue;
-        if (!strcasecmp(cmd, "help") || !strcmp(cmd, "?")) cmd_help();
-        else if (!strcasecmp(cmd, "show"))   cmd_show();
-        else if (!strcasecmp(cmd, "servo"))  cmd_servo(a1, a2);
-        else if (!strcasecmp(cmd, "save"))   cmd_save(a1, a2, a3);
-        else if (!strcasecmp(cmd, "sol"))    cmd_sol(a1);
-        else if (!strcasecmp(cmd, "lc"))     cmd_lc(a1, a2, a3);
-        else if (!strcasecmp(cmd, "reboot")) { sol_set(false); printf("rebooting\n"); fflush(stdout); esp_restart(); }
-        else if (!strcasecmp(cmd, "exit"))   break;
-        else printf("unknown command '%s' (type 'help')\n", cmd);
+        // "sol on; servo trap OPEN" runs each part in turn, a few ms apart.
+        char *save_cmds;
+        for (char *part = strtok_r(line, ";", &save_cmds); part && running;
+             part = strtok_r(NULL, ";", &save_cmds)) {
+            running = run_command(part);
+        }
     }
 
     sol_set(false);

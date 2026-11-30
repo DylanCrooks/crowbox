@@ -24,7 +24,9 @@ void weight_hw_init(weight_sensor_t sensor);
 bool weight_read_average(weight_sensor_t sensor, int samples, float *mean_raw, float *sd_raw);
 
 // weight_tare
-// Sets the offset from the empty cell (RAM only; weight_calibrate saves it).
+// Sets the offset from the empty cell (~2 s). RAM + RTC memory, so deep-sleep wakes keep it;
+// not NVS (weight_calibrate saves that). The state machine re-tares the pit after every
+// trapdoor close, since the pit floor doesn't return to the same zero mechanically.
 bool weight_tare(weight_sensor_t sensor);
 
 // weight_calibrate

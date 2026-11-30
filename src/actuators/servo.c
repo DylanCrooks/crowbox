@@ -16,13 +16,14 @@
 #define PULSE_MAX_US        2500
 #define NVS_NAMESPACE       "calib"
 
-// Defaults until calibrated. They reproduce the old angle-based values (0 deg = 1000 us,
-// the 1 deg DISPENSE_ANGLE placeholder = 1005 us, the trapdoor's 90 deg = 1500 us), so an
-// uncalibrated box behaves exactly as before. Calibrate with the serial console.
+// Defaults until calibrated with the serial console. Hoppers keep the old angle-based values
+// (0 deg = 1000 us, the 1 deg DISPENSE_ANGLE placeholder = 1005 us). The trapdoor opens toward
+// SHORTER pulses on this build: the old 1500 us drove the arm up into the pit rails, so the
+// default OPEN is mirrored to 500 us (the same 90 deg, the other way).
 #define DEFAULT_FILL_US     1000
 #define DEFAULT_DUMP_US     1005
 #define DEFAULT_CLOSED_US   1000
-#define DEFAULT_OPEN_US     1500
+#define DEFAULT_OPEN_US     500
 
 static const char *const s_pos_names[SERVO_POS_COUNT] = { "FILL", "DUMP", "CLOSED", "OPEN" };
 static const char *const s_servo_names[SERVO_COUNT] = {
@@ -188,4 +189,8 @@ void servo_init(void) {
         ledc_channel_config(&ch);
         s_current_us[id] = rest;
     }
+    // The trapdoor starts limp: the solenoid bolt holds the door shut, and a servo parked at
+    // CLOSED would fight either gravity or the latch. It's driven only during the trapdoor
+    // sequence (open, close, lock, then released again).
+    servo_off(SERVO_ID_TRAPDOOR);
 }

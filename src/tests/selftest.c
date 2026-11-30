@@ -420,6 +420,15 @@ static void test_vision(void) {
 // ---------------------------------------------------------------------------
 static void test_outputs(void) {
 #if SELFTEST_EXERCISE_OUTPUTS
+    // After a brownout or crash, don't move anything: if a stalled servo pulled the rail down
+    // (or the firmware crashed), re-running the motion would just repeat it on every reboot.
+    esp_reset_reason_t rr = esp_reset_reason();
+    if (rr == ESP_RST_BROWNOUT || rr == ESP_RST_PANIC || rr == ESP_RST_TASK_WDT ||
+        rr == ESP_RST_INT_WDT || rr == ESP_RST_WDT) {
+        check("outputs", R_WARN, "not exercised: last reset was %s. Power-cycle to run them again",
+              reset_reason_str(rr));
+        return;
+    }
     ESP_LOGI(TAG, "---- Exercising outputs: watch and listen ----");
     bool latch_ok = true;
     if (R.i2c_mcp) {
@@ -470,6 +479,9 @@ static void test_outputs(void) {
         servo_trapdoor_close();
         delay_ms(2000);
         latch_ok &= mcp_set_and_verify(1, MCP_BIT_SOLENOID, false);
+        delay_ms(300);
+        servo_off(SERVO_ID_TRAPDOOR);           // the bolt holds the door; don't keep the servo pushing
+        ESP_LOGI(TAG, "  trapdoor servo released (PWM off)");
     }
 
 #if SELFTEST_EXERCISE_GATE

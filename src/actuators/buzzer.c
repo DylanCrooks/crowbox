@@ -19,7 +19,7 @@ void buzzer_init(void) {
         .speed_mode = LEDC_LOW_SPEED_MODE,
         .channel = LEDC_CHAN_BUZZER,
         .timer_sel = LEDC_TIMER_1,
-        .duty = 512,
+        .duty = 0,          // silent until a tone plays (512 = a constant 2 kHz tone from boot)
         .hpoint = 0
     };
     ledc_channel_config(&channel);

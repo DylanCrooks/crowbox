@@ -3,6 +3,7 @@
 #include "pinout.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include <stdint.h>
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -36,6 +37,9 @@ static int32_t s_offset[2];                 // raw counts with an empty cell
 static float   s_scale[2] = { DEFAULT_SCALE, DEFAULT_SCALE };
 static int32_t s_saved_offset[2];           // offset stored with the last calibration
 static bool    s_scale_saved[2];            // scale came from NVS, not the default
+// One reader at a time per HX711: the deposit task polls the pit cell continuously, and the
+// state machine re-tares it after each trapdoor close. Interleaved clock pulses corrupt both.
+static SemaphoreHandle_t s_hx_mutex[2];
 
 // Boot tare survives deep sleep, so a crow visit (deep-sleep wake) doesn't re-tare with a
 // crow, a deposit, or staged food on the scale. Reset at power-on.
@@ -80,6 +84,7 @@ void weight_hw_init(weight_sensor_t sensor) {
     gpio_config(&sck_conf);
     gpio_config(&dout_conf);
     gpio_set_level(sck, 0);                 // SCK held high > 60 us powers the HX711 down
+    if (s_hx_mutex[sensor] == NULL) s_hx_mutex[sensor] = xSemaphoreCreateMutex();
     load_calibration(sensor);
     s_offset[sensor] = s_saved_offset[sensor];
 }
@@ -111,6 +116,7 @@ bool weight_tare(weight_sensor_t sensor) {
     float mean;
     if (!weight_read_average(sensor, TARE_SAMPLES, &mean, NULL)) return false;
     s_offset[sensor] = (int32_t)lroundf(mean);
+    s_rtc_offset[sensor] = s_offset[sensor];    // later deep-sleep wakes keep this tare
     return true;
 }
 
@@ -221,6 +227,8 @@ int32_t weight_read_raw(weight_sensor_t sensor) {
     gpio_num_t sck_pin;
     if (sensor == WEIGHT_SENSOR_DEPOSIT){sck_pin = PIN_HX711_1_SCK; dout_pin = PIN_HX711_1_DOUT;};
     if (sensor == WEIGHT_SENSOR_REWARD){sck_pin = PIN_HX711_2_SCK; dout_pin = PIN_HX711_2_DOUT;};
+    SemaphoreHandle_t mtx = s_hx_mutex[sensor];
+    if (mtx) xSemaphoreTake(mtx, portMAX_DELAY);
     uint32_t polling_start_time_ms = (esp_timer_get_time() / 1000);
     uint32_t current_time_ms;
     int32_t result_val = 0;
@@ -248,6 +256,7 @@ int32_t weight_read_raw(weight_sensor_t sensor) {
             }
         };
     }
+    if (mtx) xSemaphoreGive(mtx);
     return result_val;
 };
 

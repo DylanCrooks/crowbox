@@ -29,38 +29,38 @@ static const char *TAG = "crowbox";
 void app_main(void) {
     wifi_ota_start();          // Wi-Fi update window, 5 min after power-up (not on deep-sleep wakes). Keep first.
     cal_console_check();       // type "cal" within 5 s of boot for the calibration console (not on deep-sleep wakes)
-    selftest_run();            // power-on self-test -> serial + Notehub (selftest.qo). Comment out for production.
 
-    // ESP_LOGI(TAG, "CrowBox junction box bring-up");
-    // i2c_bus_init();
-    // test_junction_bringup();   // never returns; ends in a live HX711 loop
+    // Power-on self-test. It sets up I2C, the MCP and the vision UART on its own, so it can't
+    // run in the same boot as the normal startup below: swap it in for the block below instead.
+    // selftest_run();            // -> serial + Notehub (selftest.qo)
+    // return;
 
-    /* ---- Normal startup: restore this block (and delete the two lines above) after bring-up ----
-    // nvs_flash_init();
-    // config_init();
-    // i2c_bus_init();
-    // mcp23017_init();
-    // gate_home();
-    // weight_init(WEIGHT_SENSOR_DEPOSIT);
-    // weight_init(WEIGHT_SENSOR_REWARD);
-    // pir_init();
-    // servo_init();
-    // buzzer_init();
-    // vision_link_init();
-    // event_bus_init();
-    // state_machine_start();
-    // srand(esp_random());
+    // ---- Normal startup ----
+    bool woke = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0;   // PIR woke us from deep sleep
 
+    nvs_flash_init();          // usually already done by wifi_ota_start; harmless if so
+    config_init();
+    // VIDEO DEMO: let the vision board's verdict decide deposits (3 = CV_STRICTNESS_LEVEL in cv.c).
+    // With no model.espdl on the SD card, the P4 uses the blob detector. RAM only, not saved to
+    // NVS. Delete this line to go back to weight-only (0).
+    g_config.stage1_validation_strictness = 3;
+    event_bus_init();          // before anything that posts events (weight task, PIR ISR)
+    i2c_bus_init();
+    mcp23017_init();
+    if (!woke) gate_home();    // 12 s. Skipped on wakes: every visit closes the gate before sleeping
+    servo_init();
+    buzzer_init();
+    vision_link_init();
+    weight_init(WEIGHT_SENSOR_DEPOSIT);
+    weight_init(WEIGHT_SENSOR_REWARD);
+    pir_init();
+    srand(esp_random());
+    state_machine_start();
 
-    // log_boot(g_config.stage, g_config.successful_deposit_count);
+    log_boot(g_config.stage, g_config.successful_deposit_count);
+    ESP_LOGI(TAG, "ready (%s)", woke ? "PIR wake" : "power-on");
 
-    // if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
-    // pir_post_arrival_event();
-    // }
-    // // Swap which test to run — comment all out for production
-    // //test_solenoid_and_servo();
-    // test_gate();
-    // // test_weight_sensors();
-    // // test_mcp23017_leds();
-    ---- end of normal startup ---- */
+    if (woke) {
+        pir_post_arrival_event();  // the PIR edge that woke us happened before the ISR existed
+    }
 }

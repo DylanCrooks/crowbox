@@ -73,6 +73,18 @@ static void run_trapdoor_sequence(void) {
             servo_trapdoor_close();     // calibrated CLOSED position (NVS)
             vTaskDelay(pdMS_TO_TICKS(2000));
             solenoid_lock();
+            vTaskDelay(pdMS_TO_TICKS(300));
+            servo_off(SERVO_ID_TRAPDOOR);   // bolt holds the door; servo goes limp instead of fighting it
+            // Re-zero the pit cell on the now-empty floor: it settles at a different zero after
+            // every swing (mechanical, can't be calibrated out). Wait for it to stop bouncing.
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            if (weight_tare(WEIGHT_SENSOR_DEPOSIT)) {
+                int32_t off;
+                weight_get_calibration(WEIGHT_SENSOR_DEPOSIT, &off, NULL, NULL);
+                ESP_LOGI(TAG, "pit re-tared after close, offset %ld", (long)off);
+            } else {
+                ESP_LOGW(TAG, "pit re-tare failed (HX711 not responding), keeping the old offset");
+            }
             cv_capture_reference();
         }
 }

@@ -18,8 +18,8 @@ typedef enum {
 } servo_pos_t;
 
 // servo_init — load the saved positions from NVS (defaults where none are saved), configure
-// LEDC_TIMER_0 (50Hz, 13-bit) and all 5 channels, and park each servo at its rest position
-// (hoppers at FILL, trapdoor at CLOSED). Call after nvs_flash_init().
+// LEDC_TIMER_0 (50Hz, 13-bit) and all 5 channels, and park each hopper at FILL. The trapdoor
+// starts limp (PWM off): the solenoid bolt holds the door. Call after nvs_flash_init().
 void servo_init(void);
 
 // servo_set_pulse_us — drive one servo to a raw pulse width (clamped to 500-2500 us).
