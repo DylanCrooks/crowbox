@@ -1,6 +1,7 @@
 idf_component_register(SRCS "vision.c" "power.c" "main.c"
                             "link.c"
                             "camera.c"
+                            "cam_console.c"
                             "storage.c"
                             "preprocess.c"
                             "classify_blob.c"

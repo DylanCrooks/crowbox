@@ -70,6 +70,28 @@ static void ellipse(float a_mm, float b_mm, uint8_t v)
         }
 }
 
+// A dark spot at a given frame position (pixels), for the static ignore mask.
+static void spot(int cx, int cy, int radius_px, uint8_t v)
+{
+    for (int y = cy - radius_px; y <= cy + radius_px; y++)
+        for (int x = cx - radius_px; x <= cx + radius_px; x++) {
+            int dx = x - cx, dy = y - cy;
+            if (dx * dx + dy * dy <= radius_px * radius_px) put(x, y, v);
+        }
+}
+
+static void screws(void)
+{
+    spot(750, 555, 14, 70);     // the two screw heads (BLOB_IGNORE in classify_blob.c)
+    spot(750, 595, 14, 70);
+}
+
+static void notch(void)
+{
+    for (int y = 150; y <= 220; y++)
+        for (int x = 820; x <= 890; x++) put(x, y, 40);     // the back-wall notch
+}
+
 static void make_reference(int level)
 {
     floor_fill(level);
@@ -92,7 +114,7 @@ int main(void)
 
     // preprocess: known colors -> gray
     put(0, 0, 255);
-    preprocess_gray(frame, W, H, 1, gray);
+    preprocess_gray(frame, 1, 1, 1, gray);     // just pixel (0,0): W x H at scale 1 overflows gray
     printf("white -> %u (want 255)\n", gray[0]);
     if (gray[0] != 255) failures++;
 
@@ -112,6 +134,10 @@ int main(void)
     floor_fill(200); disc(8, 90);          check("small disc (8 mm)", ref, CLASS_OTHER);
     floor_fill(200); disc(45, 90);         check("big disc (45 mm, bottle cap+)", ref, CLASS_OTHER);
     floor_fill(200);                       check("empty pit, no reference", NULL, CLASS_NONE);
+    floor_fill(200); screws();             check("screw heads only, no reference", NULL, CLASS_NONE);
+    floor_fill(200); notch();              check("wall notch only, no reference", NULL, CLASS_NONE);
+    floor_fill(200); screws(); notch(); disc(24.26f, 90);
+                                           check("quarter + screws + notch", NULL, CLASS_COIN);
 
     printf("%s\n", failures ? "FAILED" : "ALL PASS");
     return failures;

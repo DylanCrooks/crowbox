@@ -5,7 +5,8 @@
 //   1. Background: the empty-pit reference frame, shifted by the difference in overall
 //      brightness (auto-exposure drifts between shots). No reference yet: the floor's
 //      typical (median) brightness everywhere.
-//   2. Mask: pixels that differ from the background by more than BLOB_DIFF_THRESHOLD.
+//   2. Mask: pixels that differ from the background by more than BLOB_DIFF_THRESHOLD, minus
+//      the static ignore rectangles (PIT_IGNORE in pit_regions.h: wall notch, screw heads).
 //   3. Blobs: 4-connected groups of mask pixels (flood fill). Tiny ones are noise; ones
 //      touching the image edge are cut off, so their shape and size can't be trusted.
 //   4. Largest remaining blob -> size (equivalent diameter, in mm) and roundness (overlap
@@ -14,6 +15,7 @@
 #include <string.h>
 #include <math.h>
 #include "classify.h"
+#include "pit_regions.h"     // PIT_IGNORE: the static ignore mask
 
 // ---- Tuning: calibrate on the real box ----
 #define BLOB_DIFF_THRESHOLD     30      // gray levels (0-255) that count as "not background"
@@ -80,6 +82,25 @@ static void build_mask(const uint8_t *gray, const uint8_t *ref, int n)
     for (int i = 0; i < n; i++) {
         int bg = ref ? ref[i] + shift : gray_median;
         s_mask[i] = abs(gray[i] - bg) > BLOB_DIFF_THRESHOLD;
+    }
+}
+
+// Clears the PIT_IGNORE rectangles from the mask, scaled from frame pixels to s_w x s_h.
+static void apply_ignore_mask(void)
+{
+    for (size_t i = 0; i < PIT_IGNORE_COUNT; i++) {
+        const pit_rect_t *r = &PIT_IGNORE[i];
+        int x0 = r->x0 * s_w / PIT_FRAME_WIDTH;
+        int x1 = r->x1 * s_w / PIT_FRAME_WIDTH;
+        int y0 = r->y0 * s_w / PIT_FRAME_WIDTH;     // same scale both ways
+        int y1 = r->y1 * s_w / PIT_FRAME_WIDTH;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 >= s_w) x1 = s_w - 1;
+        if (y1 >= s_h) y1 = s_h - 1;
+        for (int y = y0; y <= y1; y++) {
+            memset(s_mask + y * s_w + x0, 0, (size_t)(x1 - x0 + 1));
+        }
     }
 }
 
@@ -156,6 +177,7 @@ bool classify_blob(const uint8_t *gray, const uint8_t *ref, classify_result_t *o
     }
     int n = s_w * s_h;
     build_mask(gray, ref, n);
+    apply_ignore_mask();
 
     blob_t best = {0};
     for (int i = 0; i < n; i++) {

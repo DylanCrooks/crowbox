@@ -21,6 +21,8 @@
 // reached, and the update window stays open (up to WIFI_OTA_MAX_S, then one retry of a normal
 // boot).
 //
+// The same window also serves the SD card browser at /files/ (sd_files.c).
+//
 // The vision pipeline keeps running during a normal window; nothing here touches it. Don't
 // update in the middle of a crow visit: the reboot cuts off whatever photo is being saved.
 #include <string.h>
@@ -47,6 +49,7 @@
 #include "esp_hosted_event.h"
 #include "wifi_ota_secrets.h"
 #include "wifi_ota.h"
+#include "sd_files.h"
 
 #define WIFI_OTA_WINDOW_S           180         // AP stays up at least this long after boot
 #define WIFI_OTA_IDLE_S             120         // ...and until this long after a laptop was last seen
@@ -179,7 +182,8 @@ static esp_err_t status_get(httpd_req_t *req)
         "last reset: %s\n"
         "uptime:     %lld s\n"
         "C6 Wi-Fi:   esp_hosted %s on the C6, %d.%d.%d in this build\n"
-        "free heap:  %u KB internal, %u KB PSRAM\n",
+        "free heap:  %u KB internal, %u KB PSRAM\n"
+        "SD card:    http://192.168.4.1/files/ (view, download, delete)\n",
         app->version, app->date, app->time, app->idf_ver,
         running->label,
         was_pending ? " (new firmware: confirmed by this request)" : "",
@@ -361,6 +365,7 @@ static bool start_http(void)
     cfg.send_wait_timeout = 10;
     cfg.max_open_sockets = 3;
     cfg.lru_purge_enable = true;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;    // for /files/* (exact URIs still match exactly)
 
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         return false;
@@ -371,6 +376,7 @@ static bool start_http(void)
     httpd_register_uri_handler(s_httpd, &root);
     httpd_register_uri_handler(s_httpd, &status);
     httpd_register_uri_handler(s_httpd, &update);
+    sd_files_register(s_httpd);     // SD card browser at /files/ (sd_files.c)
     return true;
 }
 

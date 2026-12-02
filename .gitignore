@@ -21,4 +21,5 @@ vision/training/.venv/
 vision/training/dataset/
 vision/training/output/
 vision/training/smoke/
+vision/training/sd_card/
 __pycache__/

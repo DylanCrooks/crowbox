@@ -197,9 +197,47 @@ static void handle_deposit_weight_detected(crowbox_event_msg_t *msg) {
 // Weight has been stable. Run classify_object() (stub: returns true for any weight > threshold).
 // If valid: post EVENT_OBJECT_VALID.
 // If invalid: post EVENT_OBJECT_INVALID.
+/* PRODUCTION version: restore this (and delete the demo version below) after the video.
 static void handle_deposit_weight_settled(crowbox_event_msg_t *msg) {
     ESP_LOGI(TAG, "deposit weight settled");
     switch (s_current_state) {
+        case STATE_DEPOSIT_DETECTED:
+        s_last_deposit_weight_g = msg->value;
+        transition_to(STATE_VALIDATING);
+        if (classify_object(s_last_deposit_weight_g)) {
+            crowbox_event_msg_t validated_msg =
+            {
+                .type = EVENT_OBJECT_VALID,
+                .value = 1,
+                .timestamp_ms = (esp_timer_get_time()/1000)
+            };
+            event_bus_post(validated_msg);
+        }
+        else {
+            crowbox_event_msg_t invalidated_msg =
+            {
+                .type = EVENT_OBJECT_INVALID,
+                .value = 1,
+                .timestamp_ms = (esp_timer_get_time()/1000)
+            };
+            event_bus_post(invalidated_msg);
+        }
+        transition_to(STATE_DISPENSING);
+        break;
+        default: break;
+    }
+}
+*/
+
+// VIDEO DEMO version: same as production, plus it accepts a settled weight straight from
+// PIR_TRIPPED. Workaround for the pit load cell, which doesn't zero reliably, so the weight
+// task's one-shot DETECTED event can get used up before the visit (while IDLE).
+static void handle_deposit_weight_settled(crowbox_event_msg_t *msg) {
+    ESP_LOGI(TAG, "deposit weight settled");
+    switch (s_current_state) {
+        case STATE_PIR_TRIPPED:
+            transition_to(STATE_DEPOSIT_DETECTED);   // DETECTED was missed: treat settled as both
+            // fall through
         case STATE_DEPOSIT_DETECTED:
         s_last_deposit_weight_g = msg->value;
         transition_to(STATE_VALIDATING);

@@ -5,6 +5,7 @@
 #include "driver/rtc_io.h"
 #include "link.h"
 #include "storage.h"
+#include "camera.h"
 #include "power.h"
 
 // The link's UART RX pin (LINK_RXD in link.c): keep the two in sync. Must be one of GPIO0-15
@@ -46,6 +47,7 @@ void power_init(void)
 void power_enter_deep_sleep(void)
 {
     link_flush();
+    camera_stop();      // the camera streams while awake: put the sensor in standby first
     storage_deinit();
     esp_sleep_enable_ext1_wakeup_io(1ULL << POWER_WAKE_PIN, POWER_WAKE_MODE);
     rtc_gpio_init(POWER_WAKE_PIN);

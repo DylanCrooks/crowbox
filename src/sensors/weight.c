@@ -96,7 +96,9 @@ bool weight_read_average(weight_sensor_t sensor, int samples, float *mean_raw, f
     for (int i = 0; i < samples; i++) {
         int64_t t0 = esp_timer_get_time();
         while (gpio_get_level(dout) != 0) {             // wait for "data ready" (10 SPS)
-            if (esp_timer_get_time() - t0 > 400000) return false;
+            // 1 s: a sample comes every 100 ms, but right after power-up / waking from power-down
+            // (SCK high) the HX711 takes ~400 ms to settle, and 400 ms here lost that race at boot.
+            if (esp_timer_get_time() - t0 > 1000000) return false;
             vTaskDelay(1);
         }
         int32_t v = weight_read_raw(sensor);

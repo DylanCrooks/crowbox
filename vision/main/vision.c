@@ -102,6 +102,7 @@ static void log_result(uint32_t photo_id, const UART_msg_t *reply, const char *c
 static bool handle_classify(UART_msg_t *reply, const char **classifier)
 {
     size_t len = 0;
+    camera_ae_hold(true);   // freeze exposure until this deposit is done (released in vision_task)
     if (!s_camera_ok || camera_capture(s_frame, CAMERA_FRAME_BYTES, &len) != ESP_OK) {
         reply->type = MSG_ERROR;
         reply->arg0 = ERR_CAMERA_FAILED;
@@ -198,6 +199,9 @@ static void vision_task(void *arg)
             }
         }
 
+        if (job.type == MSG_CLASSIFY) {
+            camera_ae_hold(false);      // deposit evaluated and saved: auto-exposure resumes
+        }
         if (sleep_after) {
             power_enter_deep_sleep();   // doesn't return
         }
